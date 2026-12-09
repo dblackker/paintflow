@@ -16,6 +16,21 @@ test('draft account identity comes only from an authenticated non-cacheable sess
   assert.deepEqual(await response.json(), { data: { orgId: 'tenant-a', userId: 'user-a' } });
 });
 
+test('deposit delivery recovery requires an authenticated session', async () => {
+  const response = await worker.fetch(new Request('https://example.invalid/v1/estimates/delivery-recovery', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': 'synthetic' },
+    body: '{}',
+  }), { ENVIRONMENT: 'production' } as never, {} as never);
+  assert.equal(response.status, 401);
+});
+
+test('a stale 15-minute cron event schedules no background work', async () => {
+  await worker.scheduled({ cron: '*/15 * * * *' } as never, {} as never, {
+    waitUntil: () => assert.fail('The old retry cron must not schedule work'),
+  } as never);
+});
+
 test('bounded room recovery metadata survives API parsing without creating pricing items', () => {
   const editorState = { rooms: [{ id: 'room-a', name: 'Bedroom', dimensions: { length: '12', width: '10' } }], roomDefaults: { paint: 'sample' } };
   const parsed = parseProductionEstimationInput({ calculationVersion: 'repaint-v2', items: [], editorState });

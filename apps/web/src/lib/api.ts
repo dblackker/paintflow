@@ -58,7 +58,10 @@ export class CrewmodoApiError extends Error {
   }
 }
 
-export async function apiJson<T>(path: string, options: RequestInit = {}): Promise<T> {
+export async function apiJson<T>(
+  path: string,
+  { redirectOnUnauthorized = true, ...options }: RequestInit & { redirectOnUnauthorized?: boolean } = {},
+): Promise<T> {
   const url = path.startsWith('http') ? path : `${API_URL}${path}`;
   const token = storedSessionToken();
   const headers = new Headers(options.headers || {});
@@ -76,7 +79,7 @@ export async function apiJson<T>(path: string, options: RequestInit = {}): Promi
     });
   }
 
-  if (response.status === 401) {
+  if (response.status === 401 && redirectOnUnauthorized) {
     window.dispatchEvent(new Event('crewmodo:estimator-drafts-clear'));
     window.location.href = '/login';
     throw new Error('Unauthorized');

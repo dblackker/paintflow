@@ -19,7 +19,7 @@ import { sendInvoiceEmail } from '../lib/invoice-emails';
 import { queueActionEvent } from '../lib/action-telemetry';
 import { acceptedOptionPricing, buildAcceptedEstimationBudget, matchAcceptedOptions, type AcceptedBudgetPackage } from '../../../../packages/core/src/estimation-budget';
 import { publicEstimatePackages } from '../../../../packages/core/src/estimation-public';
-import { deliverAcceptedEstimate } from '../lib/accepted-estimate-delivery';
+import { deliverAcceptedEstimate, retryAcceptedEstimateDeliveries } from '../lib/accepted-estimate-delivery';
 import { buildJobName, selectEstimatePackage } from '../lib/estimate-handoff';
 import { nextPayableMilestone } from '../lib/payment-schedule';
 import { currentProposalTerms, proposalTerms, proposalTermsVersion, proposalPaymentSettings } from '../lib/proposal-terms';
@@ -615,6 +615,35 @@ estimatesApp.post('/:id/sign', async (c) => {
 
 estimatesApp.use('*', authMiddleware);
 estimatesApp.use('*', requireOrgPermission(['manage_estimates'], 'Ask an owner for permission to manage proposals.'));
+
+const deliveryRecoverySchema = z.object({ estimateId: z.string().uuid().optional() }).strict();
+
+estimatesApp.post('/delivery-recovery', async (c) => {
+  const key = c.req.header('Idempotency-Key')?.trim();
+  if (!key || key.length > 200) return c.json({ error: 'A valid Idempotency-Key is required.' }, 400);
+  const request = deliveryRecoverySchema.safeParse(await c.req.json().catch(() => null));
+  if (!request.success) return c.json({ error: 'Invalid deposit email recovery request.' }, 400);
+  const { estimateId } = request.data;
+  const orgId = c.get('orgId');
+
+  if (estimateId) {
+    await retryAcceptedEstimateDeliveries(c.env, orgId, estimateId);
+    queueActionEvent(c, {
+      action: 'estimate.deposit_delivery.checked',
+      orgId,
+      actorId: c.get('userId'),
+      entityId: estimateId,
+      occurredAt: new Date().toISOString(),
+    });
+    return c.body(null, 204);
+  }
+
+  const recovery = retryAcceptedEstimateDeliveries(c.env, orgId).catch(() => {
+    console.warn('accepted_estimate_delivery_recovery_failed', { orgId });
+  });
+  try { c.executionCtx.waitUntil(recovery); } catch { await recovery; }
+  return c.body(null, 204);
+});
 
 estimatesApp.get('/', async (c) => {
   const orgId = c.get('orgId');

@@ -42,11 +42,17 @@ export async function deliverAcceptedEstimate(env: Env, orgId: string, deliveryI
   }
 }
 
-export async function retryAcceptedEstimateDeliveries(env: Env) {
+export async function retryAcceptedEstimateDeliveries(env: Env, orgId: string, estimateId?: string) {
+  if ((env.EMAIL_PROVIDER && env.EMAIL_PROVIDER !== 'resend') || !env.RESEND_API_KEY) return;
   const db = createDb(env.DATABASE_URL);
+  const scope = estimateId
+    ? sql`org_id=${orgId}::uuid and estimate_id=${estimateId}::uuid`
+    : sql`org_id=${orgId}::uuid`;
+  const unleasedDelivery = sql`${scope} and status in ('pending','sending')
+    and (lease_until is null or lease_until < now())`;
   await db.execute(sql`update accepted_estimate_deliveries set status='needs_attention',lease_until=null
-    where status in ('pending','sending') and (attempts >= 8 or first_attempt_at < now()-interval '23 hours')`);
-  const pending = await db.execute(sql`select id,org_id from accepted_estimate_deliveries where status in ('pending','sending')
-    and (lease_until is null or lease_until < now()) order by created_at limit 20`);
-  for (const row of pending.rows as Array<{ id: string; org_id: string }>) await deliverAcceptedEstimate(env, row.org_id, row.id);
+    where ${unleasedDelivery} and (attempts >= 8 or first_attempt_at <= now()-interval '23 hours')`);
+  const pending = await db.execute(sql`select id from accepted_estimate_deliveries
+    where ${unleasedDelivery} order by created_at limit 20`);
+  for (const row of pending.rows as Array<{ id: string }>) await deliverAcceptedEstimate(env, orgId, row.id);
 }
