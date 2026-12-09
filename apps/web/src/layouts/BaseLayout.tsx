@@ -158,6 +158,7 @@ export function BaseLayout() {
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [notifications, setNotifications] = useState<NotificationPreview[]>([]);
   const notificationsRef = useRef<HTMLDivElement | null>(null);
+  const deliveryRecoveryStarted = useRef(false);
   const title = useMemo(() => routeTitle(location.pathname), [location.pathname]);
   const unreadCount = notifications.filter((item) => !item.read).length;
 
@@ -177,6 +178,20 @@ export function BaseLayout() {
     setNotificationsOpen(false);
     document.querySelectorAll('.pf-nav-group[open]').forEach((group) => group.removeAttribute('open'));
   }, [location.pathname]);
+
+  useEffect(() => {
+    if (deliveryRecoveryStarted.current) return;
+    deliveryRecoveryStarted.current = true;
+    void apiJson('/v1/estimates/delivery-recovery', {
+      method: 'POST',
+      redirectOnUnauthorized: false,
+      headers: {
+        'Content-Type': 'application/json',
+        'Idempotency-Key': crypto.randomUUID(),
+      },
+      body: JSON.stringify({}),
+    }).catch(() => undefined);
+  }, []);
 
   useEffect(() => {
     if (!('serviceWorker' in navigator)) return;

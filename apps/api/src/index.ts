@@ -42,7 +42,6 @@ import pushRoutes from './routes/push';
 import activitiesRoutes from './routes/activities';
 import pipelineRoutes from './routes/pipeline';
 import leadCaptureRoute from './routes/lead-capture';
-import { retryAcceptedEstimateDeliveries } from './lib/accepted-estimate-delivery';
 import estimationObservationsRoutes from './routes/estimation-observations';
 
 const app = new Hono<{ Bindings: Env; Variables: Variables }>();
@@ -198,18 +197,16 @@ app.get('/api/cron/missed-punches', async (c) => {
 });
 
 async function runScheduledJobs(env: Env) {
-  const [drips, reviews, missedPunches, acceptedDeliveries] = await Promise.allSettled([
+  const [drips, reviews, missedPunches] = await Promise.allSettled([
     processDrips(env),
     processReviewRequests(env),
     processMissedPunches(env),
-    retryAcceptedEstimateDeliveries(env),
   ]);
 
   return {
     drips: drips.status === 'fulfilled' ? drips.value : { error: drips.reason?.message || 'Drip processing failed' },
     reviews: reviews.status === 'fulfilled' ? reviews.value : { error: reviews.reason?.message || 'Review processing failed' },
     missedPunches: missedPunches.status === 'fulfilled' ? missedPunches.value : { error: missedPunches.reason?.message || 'Missed punch processing failed' },
-    acceptedDeliveries: { completed: acceptedDeliveries.status === 'fulfilled' },
   };
 }
 
@@ -296,7 +293,7 @@ export default {
     return app.fetch(request, env, ctx);
   },
   async scheduled(event: ScheduledEvent, env: Env, ctx: ExecutionContext) {
-    ctx.waitUntil(event.cron === '*/15 * * * *' ? retryAcceptedEstimateDeliveries(env) : runScheduledJobs(env));
+    if (event.cron === '*/30 1-6 * * *') ctx.waitUntil(runScheduledJobs(env));
   },
   async email(message: any, env: Env, ctx: ExecutionContext) {
     await handleInboundInvoiceEmail(message, env, ctx);

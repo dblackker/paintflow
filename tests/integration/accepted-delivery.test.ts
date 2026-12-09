@@ -1,7 +1,7 @@
 import { after, afterEach, before, beforeEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { deliverAcceptedEstimate } from '../../apps/api/src/lib/accepted-estimate-delivery';
+import { deliverAcceptedEstimate, retryAcceptedEstimateDeliveries } from '../../apps/api/src/lib/accepted-estimate-delivery';
 import { bridgeNeonToPostgres, disposableDatabase, migrateDisposableDatabase } from './local-db';
 
 const originalFetch = globalThis.fetch;
@@ -339,6 +339,34 @@ describe(
       assert.equal(completed.lease_until, null);
       assert.equal(completed.last_error, null);
       assert.equal((await logs(f)).length, 1);
+    });
+
+    test('recovery scopes retries and expired deliveries, and respects an active lease', async () => {
+      const queued = await fixture();
+      const expired = await fixture();
+      await pool.query("update accepted_estimate_deliveries set first_attempt_at=now()-interval '24 hours' where id=$1", [expired.deliveryId]);
+      let sends = 0;
+      globalThis.fetch = async (url, options) => {
+        capture(queued, url, options);
+        sends++;
+        return Response.json({ id: 'email-recovered' });
+      };
+
+      await retryAcceptedEstimateDeliveries(env as never, queued.orgId, expired.estimateId);
+      assert.equal((await stored(queued)).status, 'pending');
+      assert.equal(sends, 0);
+      await retryAcceptedEstimateDeliveries(env as never, queued.orgId);
+      assert.equal((await stored(queued)).status, 'sent');
+      assert.equal((await stored(expired)).status, 'pending');
+      assert.equal(sends, 1);
+
+      await pool.query("update accepted_estimate_deliveries set status='sending',lease_until=now()+interval '5 minutes' where id=$1", [expired.deliveryId]);
+      await retryAcceptedEstimateDeliveries(env as never, expired.orgId, expired.estimateId);
+      assert.equal((await stored(expired)).status, 'sending');
+      await pool.query('update accepted_estimate_deliveries set lease_until=null where id=$1', [expired.deliveryId]);
+      await retryAcceptedEstimateDeliveries(env as never, expired.orgId, expired.estimateId);
+      assert.equal((await stored(expired)).status, 'needs_attention');
+      assert.equal(sends, 1);
     });
 
     test('foreign tenant and disabled provider cannot claim or prepare this delivery', async () => {

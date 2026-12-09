@@ -221,6 +221,7 @@ export function EstimateDetails() {
   const [activity, setActivity] = useState<Activity[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isCountersigning, setIsCountersigning] = useState(false);
+  const [isRetryingDelivery, setIsRetryingDelivery] = useState(false);
   const [error, setError] = useState('');
 
   const loadEstimate = useCallback(async (options: { silent?: boolean } = {}) => {
@@ -290,6 +291,27 @@ export function EstimateDetails() {
     }
   }
 
+  async function retryDepositEmail() {
+    if (!estimate) return;
+    setIsRetryingDelivery(true);
+    try {
+      await apiJson('/v1/estimates/delivery-recovery', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Idempotency-Key': crypto.randomUUID(),
+        },
+        body: JSON.stringify({ estimateId: estimate.id }),
+      });
+      await loadEstimate({ silent: true });
+      window.showToast?.('Deposit email checked', 'success');
+    } catch (err) {
+      window.showToast?.(err instanceof Error ? err.message : 'Could not retry the deposit email', 'error');
+    } finally {
+      setIsRetryingDelivery(false);
+    }
+  }
+
   if (isLoading) {
     return (
       <div className="mx-auto max-w-6xl px-1 pb-24 sm:px-0">
@@ -317,8 +339,15 @@ export function EstimateDetails() {
         {estimate.acceptanceDelivery && estimate.acceptanceDelivery.status !== 'sent' && (
           <section className="rounded-lg border border-amber-200 bg-amber-50 p-4" aria-label="Deposit email delivery">
             <p className="pf-row-title">{estimate.acceptanceDelivery.status === 'needs_attention' ? 'Deposit email needs review' : 'Deposit email queued'}</p>
-            <p className="pf-meta mt-1">The signed proposal and deposit invoice are saved. {estimate.acceptanceDelivery.status === 'needs_attention' ? 'Check the customer email and delivery history before sending a reminder.' : 'Delivery retries automatically when the email service is available.'}</p>
-            <Button as="a" href={`/invoices/${estimate.acceptanceDelivery.invoiceId}`} variant="ghost" size="sm" className="mt-2">View deposit invoice</Button>
+            <p className="pf-meta mt-1">The signed proposal and deposit invoice are saved. {estimate.acceptanceDelivery.status === 'needs_attention' ? 'Check the customer email and delivery history before sending a reminder.' : 'Crewmodo checks queued emails when you open the app. You can also request a retry here.'}</p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {estimate.acceptanceDelivery.status !== 'needs_attention' && (
+                <Button type="button" variant="secondary" size="sm" disabled={isRetryingDelivery} onClick={retryDepositEmail}>
+                  {isRetryingDelivery ? 'Checking delivery…' : 'Retry deposit email'}
+                </Button>
+              )}
+              <Button as="a" href={`/invoices/${estimate.acceptanceDelivery.invoiceId}`} variant="ghost" size="sm">View deposit invoice</Button>
+            </div>
           </section>
         )}
         {estimate.status === 'voided' && (
